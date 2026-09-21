@@ -1,0 +1,136 @@
+name: Build & Release Multi-Platform (Linux, macOS, Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }} (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+            output_name: chamcong-linux-x86_64
+            archive_name: chamcong-linux-x86_64.tar.gz
+
+          - os: windows-latest
+            target: windows
+            output_name: chamcong-windows-x64.exe
+            archive_name: chamcong-windows-x64.zip
+
+          - os: macos-latest
+            target: macos
+            output_name: chamcong-macos
+            archive_name: chamcong-macos.zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build executable with PyInstaller (Linux)
+        if: matrix.target == 'linux'
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "chamcong-linux-x86_64" app.py
+          cd dist
+          tar -czvf "../${{ matrix.archive_name }}" "chamcong-linux-x86_64"
+
+      - name: Build executable with PyInstaller (Windows)
+        if: matrix.target == 'windows'
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "chamcong-windows-x64" app.py
+          cd dist
+          powershell Compress-Archive -Path "chamcong-windows-x64.exe" -DestinationPath "../${{ matrix.archive_name }}"
+
+      - name: Build executable with PyInstaller (macOS)
+        if: matrix.target == 'macos'
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "chamcong-macos" app.py
+          cd dist
+          zip -r "../${{ matrix.archive_name }}" *
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-artifact
+          path: ${{ matrix.archive_name }}
+          retention-days: 5
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine Tag
+        id: get_tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Display downloaded assets
+        run: ls -la release_assets
+
+      - name: Create GitHub Release & Attach Binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.get_tag.outputs.tag }}
+          name: "Phát hành ${{ steps.get_tag.outputs.tag }} — 360 ORG Chấm Công"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: release_assets/*
+          body: |
+            ## 📋 360 ORG — Ứng dụng Bảng Chấm Công (Multi-Platform Release)
+
+            Bản phát hành chính thức cho **Linux**, **macOS** và **Windows**.
+
+            ### 📦 Tải về theo hệ điều hành:
+            - **🐧 Linux (x86_64)**: `chamcong-linux-x86_64.tar.gz`
+            - **🪟 Windows (x64)**: `chamcong-windows-x64.zip` (chứa `chamcong-windows-x64.exe`)
+            - **🍏 macOS**: `chamcong-macos.zip`
+
+            ### ✨ Tính năng nổi bật:
+            - 🔐 Đăng nhập hệ thống Odoo `vuahethong.net` lấy lịch sử chấm công
+            - 🔄 Tự động chuẩn hóa công (tự bù 8h khi quên check-out, lọc ca làm việc hợp lệ)
+            - 📅 Điền đủ ngày làm việc T2-T7 và các ngày nghỉ lễ hưởng nguyên lương
+            - 📊 Nhóm theo tháng dương lịch, tùy chọn xuất riêng lẻ hoặc nhiều tháng cùng lúc
+            - ⏱️ Tùy chọn hiển thị hoặc ẩn cột tổng giờ làm việc trong Excel
+            - 🚪 Hỗ trợ Đăng xuất chuyển đổi tài khoản nhân viên nhanh chóng
+            - 💻 Giao diện PyQt5 responsive co giãn mượt mà mọi kích thước màn hình

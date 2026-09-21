@@ -1,0 +1,36 @@
+# Dữ liệu xuất và file tạm
+2026/
+*.xlsx
+*.xlsx#
+.~lock.*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Môi trường ảo
+.venv/
+venv/
+env/
+/tmp/chamcong_build_env/
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Private & config
+.env
+.env.*
