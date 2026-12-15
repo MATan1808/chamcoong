@@ -12,16 +12,11 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QDateEdit, QPushButton, QTableWidget,
     QTableWidgetItem, QTabWidget, QMessageBox, QHeaderView, QFrame,
-    QGroupBox, QFileDialog, QCheckBox, QScrollArea, QSizePolicy,
-    QGridLayout
+    QCheckBox, QSizePolicy, QGridLayout, QStackedWidget, QProxyStyle, QStyle
 )
-from PyQt5.QtCore import Qt, QDate, QThread, pyqtSignal, QUrl
-from PyQt5.QtGui import QFont, QColor, QPalette, QIcon, QDesktopServices
-
-
-class FlowLayout(QVBoxLayout):
-    """Layout giả lập flow/wrap: dùng nhiều QHBoxLayout tự động xuống hàng"""
-    pass
+from PyQt5.QtCore import Qt, QDate, QThread, pyqtSignal, QUrl, QSize, QByteArray, QRectF
+from PyQt5.QtGui import QFont, QColor, QIcon, QDesktopServices, QPixmap, QPainter, QPen, QPainterPath
+from PyQt5.QtSvg import QSvgRenderer
 
 URL = 'https://vuahethong.net'
 
@@ -482,124 +477,461 @@ class FetchWorker(QThread):
         except Exception as e:
             self.error.emit(str(e))
 
+# ─── SVG Icon Helper (Lucide-style 16px, stroke 1.5) ──────────────────────────
+ICONS = {
+    'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    'folder': '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    'logout': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+    'refresh': '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+}
+
+
+def make_svg_icon(name, color='#4B5563', size=16):
+    body = ICONS.get(name, '')
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
+        f'viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.75" '
+        f'stroke-linecap="round" stroke-linejoin="round">{body}</svg>'
+    )
+    renderer = QSvgRenderer(QByteArray(svg.encode('utf-8')))
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    renderer.render(painter)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class CrispControlStyle(QProxyStyle):
+    """Vẽ dấu tick vector sắc nét cho checkbox và mũi tên gọn cho DateEdit"""
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QStyle.PE_IndicatorCheckBox:
+            r = option.rect.adjusted(1, 1, -1, -1)
+            checked = bool(option.state & QStyle.State_On)
+            hovered = bool(option.state & QStyle.State_MouseOver)
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            if checked:
+                painter.setBrush(QColor('#1E3A5F'))
+                painter.setPen(QPen(QColor('#1E3A5F'), 1))
+            else:
+                painter.setBrush(QColor('#FFFFFF'))
+                painter.setPen(QPen(QColor('#1E3A5F' if hovered else '#CBD5E1'), 1.2))
+            painter.drawRoundedRect(QRectF(r), 4.0, 4.0)
+            if checked:
+                pen = QPen(QColor('#FFFFFF'), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+                painter.setPen(pen)
+                path = QPainterPath()
+                path.moveTo(r.left() + r.width() * 0.24, r.top() + r.height() * 0.52)
+                path.lineTo(r.left() + r.width() * 0.43, r.top() + r.height() * 0.72)
+                path.lineTo(r.left() + r.width() * 0.77, r.top() + r.height() * 0.30)
+                painter.drawPath(path)
+            painter.restore()
+            return
+        if element == QStyle.PE_IndicatorArrowDown:
+            r = option.rect
+            cx, cy = r.center().x(), r.center().y()
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(QColor('#6B7280'), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            path = QPainterPath()
+            path.moveTo(cx - 4, cy - 2)
+            path.lineTo(cx, cy + 2)
+            path.lineTo(cx + 4, cy - 2)
+            painter.drawPath(path)
+            painter.restore()
+            return
+        super().drawPrimitive(element, option, painter, widget)
+
+
 # ─── Main Window ──────────────────────────────────────────────────────────────
 STYLE = """
-QMainWindow { background: #f0f4f8; }
-QGroupBox { font-weight: bold; font-size: 13px; color: #1F4E79;
-            border: 1px solid #cdd5e0; border-radius: 8px;
-            margin-top: 10px; padding: 12px; padding-top: 24px; }
-QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 6px; }
-QLineEdit, QDateEdit { padding: 6px; border: 1.5px solid #cdd5e0;
-                       border-radius: 6px; font-size: 13px; }
-QLineEdit:focus, QDateEdit:focus { border-color: #2e75b6; }
-QPushButton#btnFetch { background: #1F4E79; color: white; font-weight: bold;
-                       font-size: 13px; padding: 8px 20px; border-radius: 8px; border: none; }
-QPushButton#btnFetch:hover { background: #2e75b6; }
-QPushButton#btnFetch:disabled { background: #8aa4c0; }
-QPushButton#btnOpen { background: #e8f4e8; color: #1a6b1a; font-weight: bold;
-                      padding: 6px 14px; border-radius: 6px; border: none; }
-QPushButton#btnOpen:hover { background: #c8e6c8; }
-QTabWidget::pane { border: 1px solid #cdd5e0; border-radius: 6px; background: white; }
-QTabBar::tab { padding: 6px 12px; border: 1px solid #cdd5e0; border-bottom: none;
-               border-radius: 6px 6px 0 0; margin-right: 3px; font-weight: bold;
-               font-size: 12px; }
-QTabBar::tab:selected { background: #1F4E79; color: white; }
-QTabBar::tab:!selected { background: #e8eef5; }
-QTableWidget { gridline-color: #e0e8f0; font-size: 12px; }
-QHeaderView::section { background: #1F4E79; color: white; font-weight: bold;
-                       padding: 5px; border: none; font-size: 11px; }
-QLabel#stat { font-size: 20px; font-weight: bold; color: #1F4E79; }
-QLabel#statLabel { font-size: 10px; color: #6a7a9a; }
-QLabel#filePath { font-size: 11px; color: #4a5a7a; background: #f4f8fd;
-                  padding: 6px; border-radius: 6px; }
-QLabel#title { font-size: 16px; font-weight: bold; color: #1F4E79; }
-QScrollArea { background: transparent; border: none; }
+QMainWindow, QWidget#rootWidget {
+    background: #F6F7F9;
+    color: #111827;
+    font-family: "Segoe UI", "Inter", sans-serif;
+    font-size: 13px;
+}
+
+/* Cards & Surfaces */
+QFrame#card, QFrame#loginCard, QFrame#statCard {
+    background: #FFFFFF;
+    border: 1px solid #E2E6EC;
+    border-radius: 12px;
+}
+QFrame#fileBar {
+    background: #FFFFFF;
+    border: 1px solid #E2E6EC;
+    border-radius: 8px;
+}
+QFrame#topBar {
+    background: transparent;
+    border: none;
+}
+QFrame#divider {
+    background: #E5E7EB;
+    max-height: 1px;
+    min-height: 1px;
+}
+
+/* Typography */
+QLabel#brandTitle {
+    font-size: 16px;
+    font-weight: 600;
+    color: #111827;
+}
+QLabel#brandSub {
+    font-size: 13px;
+    font-weight: 400;
+    color: #6B7280;
+}
+QLabel#loginHeading {
+    font-size: 20px;
+    font-weight: 600;
+    color: #111827;
+}
+QLabel#loginSub {
+    font-size: 13px;
+    color: #6B7280;
+}
+QLabel#fieldLabel {
+    font-size: 12px;
+    font-weight: 500;
+    color: #374151;
+}
+QLabel#sectionLabel {
+    font-size: 12px;
+    font-weight: 500;
+    color: #6B7280;
+}
+QLabel#userEmail {
+    font-size: 13px;
+    font-weight: 500;
+    color: #374151;
+}
+QLabel#statusDot {
+    background: #16A34A;
+    border-radius: 3px;
+    min-width: 6px;
+    max-width: 6px;
+    min-height: 6px;
+    max-height: 6px;
+}
+QLabel#statValue {
+    font-family: "Consolas", "Segoe UI", monospace;
+    font-size: 22px;
+    font-weight: 600;
+    color: #111827;
+}
+QLabel#statValueAccent {
+    font-family: "Consolas", "Segoe UI", monospace;
+    font-size: 22px;
+    font-weight: 600;
+    color: #1E3A5F;
+}
+QLabel#statLabel {
+    font-size: 12px;
+    font-weight: 400;
+    color: #6B7280;
+}
+QLabel#filePath {
+    font-family: "Consolas", "Segoe UI", monospace;
+    font-size: 12px;
+    color: #4B5563;
+}
+QLabel#editHint {
+    font-size: 12px;
+    color: #6B7280;
+}
+
+/* Inputs */
+QLineEdit, QDateEdit {
+    background: #FFFFFF;
+    color: #111827;
+    border: 1px solid #D1D5DB;
+    border-radius: 8px;
+    padding: 0 12px;
+    min-height: 36px;
+    font-size: 13px;
+}
+QLineEdit:hover, QDateEdit:hover {
+    border-color: #9CA3AF;
+}
+QLineEdit:focus, QDateEdit:focus {
+    border: 1.5px solid #1E3A5F;
+    background: #FFFFFF;
+}
+QDateEdit::drop-down {
+    border: none;
+    width: 28px;
+}
+
+/* Buttons */
+QPushButton#btnPrimary {
+    background: #1E3A5F;
+    color: #FFFFFF;
+    font-weight: 500;
+    font-size: 13px;
+    padding: 0 16px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: none;
+}
+QPushButton#btnPrimary:hover {
+    background: #162D4A;
+}
+QPushButton#btnPrimary:pressed {
+    background: #102238;
+}
+QPushButton#btnPrimary:disabled {
+    background: #94A3B8;
+}
+
+QPushButton#btnSecondary {
+    background: #FFFFFF;
+    color: #374151;
+    font-weight: 500;
+    font-size: 13px;
+    padding: 0 12px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid #D1D5DB;
+}
+QPushButton#btnSecondary:hover {
+    background: #F9FAFB;
+    border-color: #9CA3AF;
+    color: #111827;
+}
+QPushButton#btnSecondary:pressed {
+    background: #F3F4F6;
+}
+
+QPushButton#btnGhost {
+    background: transparent;
+    color: #6B7280;
+    font-weight: 500;
+    font-size: 12px;
+    padding: 0 10px;
+    min-height: 32px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+}
+QPushButton#btnGhost:hover {
+    background: #FEF2F2;
+    color: #DC2626;
+    border-color: #FECACA;
+}
+
+/* Checkboxes */
+QCheckBox {
+    spacing: 8px;
+    color: #374151;
+    font-size: 13px;
+}
+
+/* Tabs */
+QTabWidget::pane {
+    border: 1px solid #E2E6EC;
+    border-radius: 0 8px 8px 8px;
+    background: #FFFFFF;
+    top: -1px;
+}
+QTabBar::tab {
+    background: #F1F3F6;
+    color: #4B5563;
+    padding: 8px 14px;
+    min-width: 88px;
+    border: 1px solid #E2E6EC;
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    margin-right: 4px;
+    font-size: 13px;
+    font-weight: 500;
+}
+QTabBar::tab:hover:!selected {
+    background: #E8ECF1;
+    color: #111827;
+}
+QTabBar::tab:selected {
+    background: #FFFFFF;
+    color: #1E3A5F;
+    font-weight: 600;
+    border-bottom: 1px solid #FFFFFF;
+}
+
+/* Table */
+QTableWidget {
+    background: #FFFFFF;
+    alternate-background-color: #FAFBFD;
+    gridline-color: #EDF0F4;
+    border: none;
+    font-size: 13px;
+    color: #111827;
+    selection-background-color: #EBF2FA;
+    selection-color: #1E3A5F;
+    outline: 0;
+}
+QTableWidget::item {
+    padding: 0 8px;
+    border: none;
+}
+QTableWidget::item:focus {
+    background: #EBF2FA;
+    color: #111827;
+}
+QHeaderView::section {
+    background: #F8F9FB;
+    color: #4B5563;
+    font-weight: 600;
+    font-size: 12px;
+    padding: 8px 8px;
+    border: none;
+    border-bottom: 1px solid #E2E6EC;
+}
+
+/* Scrollbar */
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 4px 2px;
+}
+QScrollBar::handle:vertical {
+    background: #CBD5E1;
+    border-radius: 4px;
+    min-height: 24px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #94A3B8;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
 """
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('360 ORG — Bảng Chấm Công')
-        self.setMinimumSize(480, 400)
+        self.setMinimumSize(760, 560)
+        self.resize(960, 700)
         self.worker = None
 
-        # ScrollArea bao ngoài — cho phép scroll khi cửa sổ quá nhỏ
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        self.setCentralWidget(scroll)
+        self.result_file = None
+        self.result_data = None
+        self.raw_periods = {}
+        self.display_periods = {}
+        self.month_checkboxes = []
+        self._updating_table = False
 
-        central = QWidget()
-        scroll.setWidget(central)
-        layout = QVBoxLayout(central)
-        layout.setSpacing(10)
-        layout.setContentsMargins(16, 12, 16, 12)
+        root = QWidget()
+        root.setObjectName('rootWidget')
+        self.setCentralWidget(root)
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        self.stack = QStackedWidget()
+        root_layout.addWidget(self.stack)
+
+        self._build_login_page()
+        self._build_dashboard_page()
+        self.stack.setCurrentIndex(0)
+
+        # Giữ tương thích thuộc tính cũ
+        self.form_group = self.login_page
+
+    def _build_login_page(self):
+        self.login_page = QWidget()
+        outer = QVBoxLayout(self.login_page)
+        outer.setContentsMargins(24, 24, 24, 24)
+        outer.addStretch(2)
+
+        center_row = QHBoxLayout()
+        center_row.addStretch(1)
+
+        card = QFrame()
+        card.setObjectName('loginCard')
+        card.setFixedWidth(440)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(28, 28, 28, 28)
+        card_layout.setSpacing(16)
 
         # Header
-        title = QLabel('📋 360 ORG — Bảng Chấm Công')
-        title.setObjectName('title')
-        title.setWordWrap(True)
-        layout.addWidget(title)
+        hdr_box = QVBoxLayout()
+        hdr_box.setSpacing(4)
+        kicker = QLabel('360 ORG')
+        kicker.setStyleSheet('font-size: 12px; font-weight: 600; color: #1E3A5F;')
+        heading = QLabel('Bảng chấm công')
+        heading.setObjectName('loginHeading')
+        sub = QLabel('Đăng nhập tài khoản Odoo tại vuahethong.net')
+        sub.setObjectName('loginSub')
+        hdr_box.addWidget(kicker)
+        hdr_box.addWidget(heading)
+        hdr_box.addWidget(sub)
+        card_layout.addLayout(hdr_box)
 
-        # User bar — hiện sau khi đăng nhập thành công
-        self.user_bar = QFrame()
-        self.user_bar.setStyleSheet(
-            'QFrame { background: #e8f4e8; border-radius: 6px; padding: 4px 8px; }')
-        ub_layout = QHBoxLayout(self.user_bar)
-        ub_layout.setContentsMargins(10, 6, 10, 6)
-        self.user_label = QLabel('')
-        self.user_label.setStyleSheet('font-size: 13px; color: #1a6b1a; font-weight: bold;')
-        ub_layout.addWidget(self.user_label, 1)
-        self.btn_logout = QPushButton('🚪 Đăng xuất')
-        self.btn_logout.setStyleSheet(
-            'QPushButton { background: #d32f2f; color: white; font-weight: bold; '
-            'padding: 5px 14px; border-radius: 6px; border: none; font-size: 12px; }'
-            'QPushButton:hover { background: #b71c1c; }')
-        self.btn_logout.clicked.connect(self.on_logout)
-        ub_layout.addWidget(self.btn_logout)
-        self.user_bar.setVisible(False)
-        layout.addWidget(self.user_bar)
+        div = QFrame()
+        div.setObjectName('divider')
+        card_layout.addWidget(div)
 
-        # Form — dùng QGridLayout để responsive tốt hơn
-        form_group = QGroupBox('Thông tin đăng nhập')
-        form_grid = QGridLayout()
-        form_grid.setSpacing(8)
+        # Form fields
+        fields = QVBoxLayout()
+        fields.setSpacing(12)
 
-        form_grid.addWidget(QLabel('Email:'), 0, 0)
+        email_box = QVBoxLayout()
+        email_box.setSpacing(4)
+        lbl_email = QLabel('Email')
+        lbl_email.setObjectName('fieldLabel')
         self.email_input = QLineEdit()
-        self.email_input.setPlaceholderText('email@360.org.vn')
-        self.email_input.setMinimumWidth(140)
-        form_grid.addWidget(self.email_input, 0, 1)
+        self.email_input.setPlaceholderText('ten@360.org.vn')
+        email_box.addWidget(lbl_email)
+        email_box.addWidget(self.email_input)
+        fields.addLayout(email_box)
 
-        form_grid.addWidget(QLabel('Mật khẩu:'), 0, 2)
+        pw_box = QVBoxLayout()
+        pw_box.setSpacing(4)
+        lbl_pw = QLabel('Mật khẩu')
+        lbl_pw.setObjectName('fieldLabel')
         self.pw_input = QLineEdit()
-        self.pw_input.setPlaceholderText('••••••••')
+        self.pw_input.setPlaceholderText('Nhập mật khẩu')
         self.pw_input.setEchoMode(QLineEdit.Password)
-        self.pw_input.setMinimumWidth(100)
-        form_grid.addWidget(self.pw_input, 0, 3)
+        self.pw_input.returnPressed.connect(self.on_fetch)
+        pw_box.addWidget(lbl_pw)
+        pw_box.addWidget(self.pw_input)
+        fields.addLayout(pw_box)
 
-        form_grid.addWidget(QLabel('Ngày bắt đầu:'), 1, 0)
+        date_box = QVBoxLayout()
+        date_box.setSpacing(4)
+        lbl_date = QLabel('Ngày bắt đầu lấy công')
+        lbl_date.setObjectName('fieldLabel')
         self.date_input = QDateEdit()
         self.date_input.setCalendarPopup(True)
         self.date_input.setDate(QDate(2026, 7, 20))
         self.date_input.setDisplayFormat('dd/MM/yyyy')
-        form_grid.addWidget(self.date_input, 1, 1)
+        date_box.addWidget(lbl_date)
+        date_box.addWidget(self.date_input)
+        fields.addLayout(date_box)
 
-        self.btn_fetch = QPushButton('🔄 Tải dữ liệu')
-        self.btn_fetch.setObjectName('btnFetch')
+        card_layout.addLayout(fields)
+
+        self.btn_fetch = QPushButton(' Tải dữ liệu chấm công')
+        self.btn_fetch.setObjectName('btnPrimary')
+        self.btn_fetch.setIcon(make_svg_icon('refresh', '#FFFFFF', 15))
+        self.btn_fetch.setIconSize(QSize(15, 15))
+        self.btn_fetch.setCursor(Qt.PointingHandCursor)
         self.btn_fetch.clicked.connect(self.on_fetch)
-        self.btn_fetch.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        form_grid.addWidget(self.btn_fetch, 1, 2, 1, 2)
+        card_layout.addWidget(self.btn_fetch)
 
-        # Cho cột 1 và 3 co giãn, cột 0 và 2 (label) giữ nguyên
-        form_grid.setColumnStretch(1, 1)
-        form_grid.setColumnStretch(3, 1)
+        center_row.addWidget(card)
+        center_row.addStretch(1)
+        outer.addLayout(center_row)
+        outer.addStretch(3)
 
-        form_group.setLayout(form_grid)
-        self.form_group = form_group
-        layout.addWidget(form_group)
+        self.stack.addWidget(self.login_page)
 
-        # Tự điền lại Email & Ngày bắt đầu từ lần đăng nhập trước (không lưu mật khẩu)
+        # Tự điền lại Email & Ngày bắt đầu từ lần đăng nhập trước
         cfg = load_config()
         if cfg.get('email'):
             self.email_input.setText(cfg['email'])
@@ -611,132 +943,190 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
-        # Khu vực chọn tháng xuất Excel
-        self.export_group = QGroupBox('Tùy chọn & Xuất Excel')
-        self.export_layout = QVBoxLayout()
-        self.export_layout.setSpacing(8)
+    def _build_dashboard_page(self):
+        self.dashboard_page = QWidget()
+        layout = QVBoxLayout(self.dashboard_page)
+        layout.setContentsMargins(24, 16, 24, 20)
+        layout.setSpacing(12)
 
-        # Hàng chọn tháng (dùng QGridLayout 3 cột cho gọn khi có nhiều tháng)
+        # ── Top Bar (Wordmark left, User + Logout right) ──
+        self.user_bar = QFrame()
+        self.user_bar.setObjectName('topBar')
+        top_layout = QHBoxLayout(self.user_bar)
+        top_layout.setContentsMargins(0, 0, 0, 4)
+        top_layout.setSpacing(8)
+
+        brand_title = QLabel('360 ORG')
+        brand_title.setObjectName('brandTitle')
+        brand_sep = QLabel('·')
+        brand_sep.setObjectName('brandSub')
+        brand_sub = QLabel('Bảng chấm công')
+        brand_sub.setObjectName('brandSub')
+        top_layout.addWidget(brand_title)
+        top_layout.addWidget(brand_sep)
+        top_layout.addWidget(brand_sub)
+        top_layout.addStretch(1)
+
+        dot = QLabel()
+        dot.setObjectName('statusDot')
+        self.user_label = QLabel('')
+        self.user_label.setObjectName('userEmail')
+        self.btn_logout = QPushButton(' Đăng xuất')
+        self.btn_logout.setObjectName('btnGhost')
+        self.btn_logout.setIcon(make_svg_icon('logout', '#6B7280', 14))
+        self.btn_logout.setIconSize(QSize(14, 14))
+        self.btn_logout.setCursor(Qt.PointingHandCursor)
+        self.btn_logout.clicked.connect(self.on_logout)
+
+        top_layout.addWidget(dot)
+        top_layout.addWidget(self.user_label)
+        top_layout.addSpacing(8)
+        top_layout.addWidget(self.btn_logout)
+        layout.addWidget(self.user_bar)
+
+        # ── Stats Strip (3 clean hairline cards) ──
+        self.stats_frame = QFrame()
+        stats_grid = QHBoxLayout(self.stats_frame)
+        stats_grid.setContentsMargins(0, 0, 0, 0)
+        stats_grid.setSpacing(12)
+        self.stat_days = self._make_stat_widget('0', 'Ngày làm việc', accent=True)
+        self.stat_hours = self._make_stat_widget('0.0 h', 'Tổng giờ công', accent=False)
+        self.stat_cong = self._make_stat_widget('0.0', 'Công quy đổi (8h)', accent=False)
+        stats_grid.addWidget(self.stat_days, 1)
+        stats_grid.addWidget(self.stat_hours, 1)
+        stats_grid.addWidget(self.stat_cong, 1)
+        layout.addWidget(self.stats_frame)
+
+        # ── Export & Options Card ──
+        self.export_group = QFrame()
+        self.export_group.setObjectName('card')
+        export_layout = QVBoxLayout(self.export_group)
+        export_layout.setContentsMargins(16, 12, 16, 12)
+        export_layout.setSpacing(12)
+
+        # Hàng 1: Kỳ công + Nút hành động
+        months_row = QHBoxLayout()
+        months_row.setSpacing(12)
+
+        months_left = QVBoxLayout()
+        months_left.setSpacing(6)
+        lbl_months = QLabel('Kỳ công xuất Excel')
+        lbl_months.setObjectName('sectionLabel')
+        months_left.addWidget(lbl_months)
+
         self.month_checks_layout = QGridLayout()
-        self.month_checks_layout.setSpacing(8)
-        self.export_layout.addLayout(self.month_checks_layout)
+        self.month_checks_layout.setHorizontalSpacing(16)
+        self.month_checks_layout.setVerticalSpacing(6)
+        months_left.addLayout(self.month_checks_layout)
+        months_row.addLayout(months_left, 1)
 
-        # Hàng tùy chọn chuẩn hóa & định dạng (lưới 2 hàng x 3 cột gọn gàng)
-        options_grid = QGridLayout()
-        options_grid.setSpacing(6)
-        self.chk_normalize_8h = QCheckBox('Chuẩn hóa 8h (chỉnh ngày lố/thiếu giờ)')
+        btn_col = QHBoxLayout()
+        btn_col.setSpacing(8)
+        self.btn_select_all = QPushButton('Bỏ chọn tất cả')
+        self.btn_select_all.setObjectName('btnSecondary')
+        self.btn_select_all.setCursor(Qt.PointingHandCursor)
+        self.btn_select_all.clicked.connect(self.select_all_months)
+        self.btn_export = QPushButton(' Xuất Excel')
+        self.btn_export.setObjectName('btnPrimary')
+        self.btn_export.setIcon(make_svg_icon('download', '#FFFFFF', 15))
+        self.btn_export.setIconSize(QSize(15, 15))
+        self.btn_export.setCursor(Qt.PointingHandCursor)
+        self.btn_export.clicked.connect(self.on_export)
+        btn_col.addWidget(self.btn_select_all)
+        btn_col.addWidget(self.btn_export)
+        months_row.addLayout(btn_col)
+        export_layout.addLayout(months_row)
+
+        div = QFrame()
+        div.setObjectName('divider')
+        export_layout.addWidget(div)
+
+        # Hàng 2: Tùy chọn xử lý & cột hiển thị
+        options_row = QHBoxLayout()
+        options_row.setSpacing(16)
+
+        self.chk_normalize_8h = QCheckBox('Chuẩn hóa 8h/ngày')
+        self.chk_normalize_8h.setToolTip('Tự đưa ngày quên check-out, check-in bất thường hoặc thiếu giờ về chuẩn 8h công')
         self.chk_normalize_8h.setChecked(True)
         self.chk_normalize_8h.stateChanged.connect(self.on_options_changed)
-        options_grid.addWidget(self.chk_normalize_8h, 0, 0)
+        options_row.addWidget(self.chk_normalize_8h)
 
-        self.chk_fill_26 = QCheckBox('Bù đủ 26 công/tháng')
+        self.chk_fill_26 = QCheckBox('Bù đủ 26 công')
+        self.chk_fill_26.setToolTip('Tự bù thêm 1 ngày công cho tháng đủ tháng có 5 Chủ Nhật')
         self.chk_fill_26.setChecked(True)
         self.chk_fill_26.stateChanged.connect(self.on_options_changed)
-        options_grid.addWidget(self.chk_fill_26, 0, 1)
+        options_row.addWidget(self.chk_fill_26)
 
         self.chk_copy_desktop = QCheckBox('Lưu thêm ra Desktop')
         self.chk_copy_desktop.setChecked(True)
-        options_grid.addWidget(self.chk_copy_desktop, 0, 2)
+        options_row.addWidget(self.chk_copy_desktop)
 
-        self.chk_show_notes = QCheckBox('Hiển thị cột Ghi chú')
+        self.chk_show_notes = QCheckBox('Cột Ghi chú')
         self.chk_show_notes.setChecked(False)
-        options_grid.addWidget(self.chk_show_notes, 1, 0)
+        options_row.addWidget(self.chk_show_notes)
 
-        self.chk_show_hours = QCheckBox('Hiển thị giờ làm')
+        self.chk_show_hours = QCheckBox('Cột Giờ làm')
         self.chk_show_hours.setChecked(False)
-        options_grid.addWidget(self.chk_show_hours, 1, 1)
-        self.export_layout.addLayout(options_grid)
+        options_row.addWidget(self.chk_show_hours)
 
-        # Hàng nút hành động
-        export_btn_row = QHBoxLayout()
-        export_btn_row.addStretch()
-        self.btn_select_all = QPushButton('Chọn tất cả')
-        self.btn_select_all.clicked.connect(self.select_all_months)
-        self.btn_select_all.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        export_btn_row.addWidget(self.btn_select_all)
-        self.btn_export = QPushButton('📥 Xuất Excel')
-        self.btn_export.setObjectName('btnFetch')
-        self.btn_export.clicked.connect(self.on_export)
-        self.btn_export.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        export_btn_row.addWidget(self.btn_export)
-        self.export_layout.addLayout(export_btn_row)
-
-        self.export_group.setLayout(self.export_layout)
-        self.export_group.setVisible(False)
+        options_row.addStretch(1)
+        export_layout.addLayout(options_row)
         layout.addWidget(self.export_group)
 
-        # File path + open button
-        self.file_row = QHBoxLayout()
+        # ── Exported File Bar (ẩn hoàn toàn khi chưa xuất) ──
+        self.file_bar = QFrame()
+        self.file_bar.setObjectName('fileBar')
+        file_layout = QHBoxLayout(self.file_bar)
+        file_layout.setContentsMargins(12, 6, 8, 6)
+        file_layout.setSpacing(12)
         self.file_label = QLabel('')
         self.file_label.setObjectName('filePath')
-        self.file_label.setWordWrap(True)
-        self.file_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.file_row.addWidget(self.file_label, 1)
-        self.btn_open = QPushButton('📂 Mở file')
-        self.btn_open.setObjectName('btnOpen')
+        self.file_label.setWordWrap(False)
+        file_layout.addWidget(self.file_label, 1)
+        self.btn_open = QPushButton(' Mở file')
+        self.btn_open.setObjectName('btnSecondary')
+        self.btn_open.setIcon(make_svg_icon('folder', '#374151', 14))
+        self.btn_open.setIconSize(QSize(14, 14))
+        self.btn_open.setCursor(Qt.PointingHandCursor)
         self.btn_open.clicked.connect(self.open_file)
-        self.btn_open.setVisible(False)
-        self.btn_open.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        self.file_row.addWidget(self.btn_open)
-        layout.addLayout(self.file_row)
+        file_layout.addWidget(self.btn_open)
+        self.file_bar.setVisible(False)
+        layout.addWidget(self.file_bar)
 
-        # Stats row — dùng QGridLayout, co giãn đều
-        self.stats_frame = QFrame()
-        stats_grid = QGridLayout(self.stats_frame)
-        stats_grid.setContentsMargins(0, 0, 0, 0)
-        stats_grid.setSpacing(8)
-        self.stat_days = self._make_stat_widget('0', 'Ngày làm việc')
-        self.stat_hours = self._make_stat_widget('0h', 'Tổng giờ công')
-        self.stat_cong = self._make_stat_widget('0', 'Công quy đổi (8h)')
-        stats_grid.addWidget(self.stat_days, 0, 0)
-        stats_grid.addWidget(self.stat_hours, 0, 1)
-        stats_grid.addWidget(self.stat_cong, 0, 2)
-        stats_grid.setColumnStretch(0, 1)
-        stats_grid.setColumnStretch(1, 1)
-        stats_grid.setColumnStretch(2, 1)
-        self.stats_frame.setVisible(False)
-        layout.addWidget(self.stats_frame)
-
-        # Mẹo chỉnh sửa trực tiếp
-        self.edit_hint = QLabel('💡 Mẹo: Bấm đúp vào ô Check In, Check Out hoặc Ghi chú trong bảng để sửa nhanh trước khi xuất Excel.')
-        self.edit_hint.setStyleSheet('font-size: 11px; color: #5a6a85; padding: 2px 4px;')
-        self.edit_hint.setWordWrap(True)
-        self.edit_hint.setVisible(False)
+        # ── Table Header Row (Hint) ──
+        self.edit_hint = QLabel('Bấm đúp ô Check In, Check Out hoặc Ghi chú để sửa trực tiếp trước khi xuất')
+        self.edit_hint.setObjectName('editHint')
         layout.addWidget(self.edit_hint)
 
-        # Tabs
+        # ── Attendance Tabs & Tables (Main Moment) ──
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
-        self.tabs.setVisible(False)
-        self.tabs.setMinimumHeight(200)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.tabBar().setElideMode(Qt.ElideNone)
+        self.tabs.setMinimumHeight(260)
         layout.addWidget(self.tabs, 1)
 
-        self.result_file = None
-        self.result_data = None
-        self.raw_periods = {}
-        self.display_periods = {}
-        self.month_checkboxes = []
-        self._updating_table = False
+        self.stack.addWidget(self.dashboard_page)
 
-    def _make_stat_widget(self, val, label):
+    def _make_stat_widget(self, val, label, accent=False):
         w = QFrame()
-        w.setStyleSheet('background:#1F4E79; border-radius:8px; padding:6px;')
-        w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        w.setObjectName('statCard')
+        w.setFixedHeight(76)
         vl = QVBoxLayout(w)
-        vl.setContentsMargins(8, 6, 8, 6)
-        vl.setSpacing(2)
-        v = QLabel(val); v.setObjectName('stat')
-        v.setStyleSheet('color:white; font-size:20px; font-weight:bold;')
-        v.setAlignment(Qt.AlignCenter)
-        l = QLabel(label); l.setObjectName('statLabel')
-        l.setStyleSheet('color:#b0c8e8; font-size:10px;')
-        l.setAlignment(Qt.AlignCenter)
-        l.setWordWrap(True)
-        vl.addWidget(v); vl.addWidget(l)
+        vl.setContentsMargins(16, 12, 16, 12)
+        vl.setSpacing(4)
+        l = QLabel(label)
+        l.setObjectName('statLabel')
+        v = QLabel(val)
+        v.setObjectName('statValueAccent' if accent else 'statValue')
+        vl.addWidget(l)
+        vl.addWidget(v)
         return w
 
     def _update_stat(self, widget, val):
-        widget.findChildren(QLabel)[0].setText(str(val))
+        labels = widget.findChildren(QLabel)
+        if len(labels) >= 2:
+            labels[1].setText(str(val))
 
     def on_fetch(self):
         email = self.email_input.text().strip()
@@ -745,11 +1135,11 @@ class MainWindow(QMainWindow):
         start_date = date(qd.year(), qd.month(), qd.day())
 
         if not email or not pw:
-            QMessageBox.warning(self, 'Lỗi', 'Vui lòng điền đầy đủ email và mật khẩu!')
+            QMessageBox.warning(self, 'Thiếu thông tin', 'Vui lòng nhập đầy đủ email và mật khẩu')
             return
 
         self.btn_fetch.setEnabled(False)
-        self.btn_fetch.setText('⏳ Đang tải...')
+        self.btn_fetch.setText(' Đang tải dữ liệu...')
 
         self.worker = FetchWorker(email, pw, start_date)
         self.worker.finished.connect(self.on_result)
@@ -758,26 +1148,17 @@ class MainWindow(QMainWindow):
 
     def on_result(self, result):
         self.btn_fetch.setEnabled(True)
-        self.btn_fetch.setText('🔄 Tải dữ liệu')
+        self.btn_fetch.setText(' Tải dữ liệu chấm công')
         self.result_data = result
         self.raw_periods = clone_periods(self.worker.raw_periods)
 
-        # Lưu email & ngày bắt đầu cho lần mở sau
         email = self.email_input.text().strip()
         qd = self.date_input.date()
         save_config(email, f'{qd.year():04d}-{qd.month():02d}-{qd.day():02d}')
 
-        # Ẩn form đăng nhập, hiện user bar
-        self.user_label.setText(f'👤 {email}')
-        self.user_bar.setVisible(True)
-        self.form_group.setVisible(False)
-
+        self.user_label.setText(email)
         self.rebuild_display_periods(preserve_selection=False)
-
-        self.stats_frame.setVisible(True)
-        self.edit_hint.setVisible(True)
-        self.tabs.setVisible(True)
-        self.export_group.setVisible(True)
+        self.stack.setCurrentIndex(1)
 
     def on_options_changed(self):
         if self.raw_periods:
@@ -806,35 +1187,52 @@ class MainWindow(QMainWindow):
 
         all_days = 0
         all_hours = 0.0
+        mono_font = QFont('Consolas', 10)
         self._updating_table = True
         try:
             for idx, pk in enumerate(sorted(self.display_periods.keys())):
                 recs = self.display_periods[pk]
                 y, m = int(pk[:4]), int(pk[5:7])
-                label = f'Tháng {m:02d}/{y}'
+                short_tag = f'T{m:02d}/{y}'
 
                 by_d = defaultdict(list)
                 for r in recs:
                     by_d[r['day']].append(r)
 
                 total_days = len(by_d)
-                total_hours = round(sum(r['worked_hours'] for r in recs), 2)
+                total_hours = round(sum(r['worked_hours'] for r in recs), 1)
                 all_days += total_days
                 all_hours += total_hours
 
-                cb = QCheckBox(f"{label} ({total_days}d)")
+                cb = QCheckBox(f"{short_tag} ({total_days}d)")
                 cb.setChecked(prev_checked.get(pk, True))
                 cb.pk = pk
-                self.month_checks_layout.addWidget(cb, idx // 3, idx % 3)
+                self.month_checks_layout.addWidget(cb, idx // 4, idx % 4)
                 self.month_checkboxes.append(cb)
 
                 table = QTableWidget()
                 table.setColumnCount(6)
                 table.setHorizontalHeaderLabels(['STT', 'Ngày', 'Check In', 'Check Out', 'Giờ làm', 'Ghi chú'])
-                table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+                table.verticalHeader().setVisible(False)
+                table.verticalHeader().setDefaultSectionSize(34)
                 table.setAlternatingRowColors(True)
+                table.setShowGrid(True)
                 table.setEditTriggers(QTableWidget.DoubleClicked | QTableWidget.EditKeyPressed)
-                table.setSelectionBehavior(QTableWidget.SelectItems)
+                table.setSelectionBehavior(QTableWidget.SelectRows)
+
+                hdr = table.horizontalHeader()
+                hdr.setHighlightSections(False)
+                hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+                hdr.setSectionResizeMode(1, QHeaderView.Fixed)
+                hdr.setSectionResizeMode(2, QHeaderView.Fixed)
+                hdr.setSectionResizeMode(3, QHeaderView.Fixed)
+                hdr.setSectionResizeMode(4, QHeaderView.Fixed)
+                hdr.setSectionResizeMode(5, QHeaderView.Stretch)
+                table.setColumnWidth(0, 56)
+                table.setColumnWidth(1, 116)
+                table.setColumnWidth(2, 108)
+                table.setColumnWidth(3, 108)
+                table.setColumnWidth(4, 84)
 
                 flat_refs = []
                 row_items = []
@@ -847,7 +1245,7 @@ class MainWindow(QMainWindow):
                             r['check_in'].strftime('%d/%m/%Y') if i == 0 else '',
                             r['check_in'].strftime('%H:%M:%S'),
                             r['check_out'].strftime('%H:%M:%S') if r['check_out'] else '—',
-                            str(round(r['worked_hours'], 2)),
+                            f"{r['worked_hours']:.1f}",
                             r.get('note', ''),
                         ])
                     stt += 1
@@ -855,22 +1253,30 @@ class MainWindow(QMainWindow):
                 table.setRowCount(len(row_items))
                 for i, vals in enumerate(row_items):
                     note_text = vals[5]
+                    is_holiday = note_text.startswith('Nghỉ lễ')
                     for j, val in enumerate(vals):
                         item = QTableWidgetItem(str(val))
-                        item.setTextAlignment(Qt.AlignCenter)
-                        # Chỉ cho phép sửa trực tiếp Check In (2), Check Out (3), Ghi chú (5)
+                        if j == 5:
+                            item.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+                        else:
+                            item.setTextAlignment(Qt.AlignCenter)
+                        if j in (0, 1, 2, 3, 4):
+                            item.setFont(mono_font)
                         if j not in (2, 3, 5):
                             item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                        if note_text:
-                            item.setBackground(QColor('#FFF8E1'))
+                        if is_holiday:
+                            item.setBackground(QColor('#FEFCE8'))
+                            if j == 5:
+                                item.setForeground(QColor('#854D0E'))
+                        elif note_text and j == 5:
+                            item.setForeground(QColor('#6B7280'))
                         table.setItem(i, j, item)
 
                 table.pk = pk
                 table.flat_refs = flat_refs
                 table.itemChanged.connect(lambda item, t=table: self.on_table_item_changed(t, item))
 
-                tab_label = f"{label} ({total_days}d / {total_hours}h)"
-                self.tabs.addTab(table, tab_label)
+                self.tabs.addTab(table, short_tag)
         finally:
             self._updating_table = False
 
@@ -879,9 +1285,12 @@ class MainWindow(QMainWindow):
         elif self.tabs.count() > 0:
             self.tabs.setCurrentIndex(self.tabs.count() - 1)
 
-        self._update_stat(self.stat_days, all_days)
-        self._update_stat(self.stat_hours, f'{round(all_hours, 1)}h')
+        self._update_stat(self.stat_days, f'{all_days} ngày')
+        self._update_stat(self.stat_hours, f'{all_hours:.1f} h')
         self._update_stat(self.stat_cong, f'{all_hours / 8:.1f}')
+
+        all_checked = all(cb.isChecked() for cb in self.month_checkboxes) if self.month_checkboxes else True
+        self.btn_select_all.setText('Bỏ chọn tất cả' if all_checked else 'Chọn tất cả')
 
     def on_table_item_changed(self, table, item):
         if self._updating_table:
@@ -895,14 +1304,14 @@ class MainWindow(QMainWindow):
 
         self._updating_table = True
         try:
-            if col == 2:  # Check In
+            if col == 2:
                 parsed = self._parse_time_for_day(rec['day'], text)
                 if parsed:
                     rec['check_in'] = parsed
                     item.setText(parsed.strftime('%H:%M:%S'))
                 else:
                     item.setText(rec['check_in'].strftime('%H:%M:%S'))
-            elif col == 3:  # Check Out
+            elif col == 3:
                 if text in ('', '—', '-'):
                     rec['check_out'] = None
                     item.setText('—')
@@ -913,7 +1322,7 @@ class MainWindow(QMainWindow):
                         item.setText(parsed.strftime('%H:%M:%S'))
                     else:
                         item.setText(rec['check_out'].strftime('%H:%M:%S') if rec['check_out'] else '—')
-            elif col == 5:  # Ghi chú
+            elif col == 5:
                 rec['note'] = text
         finally:
             self._updating_table = False
@@ -936,12 +1345,12 @@ class MainWindow(QMainWindow):
 
     def on_export(self):
         if not self.display_periods:
-            QMessageBox.warning(self, 'Lỗi', 'Chưa có dữ liệu. Vui lòng tải dữ liệu trước!')
+            QMessageBox.warning(self, 'Chưa có dữ liệu', 'Vui lòng tải dữ liệu trước khi xuất')
             return
 
         selected = [cb.pk for cb in self.month_checkboxes if cb.isChecked()]
         if not selected:
-            QMessageBox.warning(self, 'Lỗi', 'Vui lòng chọn ít nhất 1 tháng để xuất!')
+            QMessageBox.warning(self, 'Chưa chọn kỳ công', 'Vui lòng chọn ít nhất 1 tháng để xuất')
             return
 
         try:
@@ -954,40 +1363,32 @@ class MainWindow(QMainWindow):
             filtered_periods = {pk: recs for pk, recs in self.display_periods.items() if pk in selected}
             path = build_excel(filtered_periods, email, start_date, show_hours=show_hours, show_notes=show_notes)
 
-            msg = f'Đã xuất {len(selected)} tháng vào file:\n{path}'
+            msg = f'Đã xuất {len(selected)} tháng vào:\n{path}'
             if self.chk_copy_desktop.isChecked():
                 desktop = get_desktop_dir()
                 if desktop:
                     desktop_path = os.path.join(desktop, os.path.basename(path))
                     try:
                         shutil.copy2(path, desktop_path)
-                        msg += f'\n\nĐã lưu thêm bản ra Desktop:\n{desktop_path}'
+                        msg += f'\n\nBản sao trên Desktop:\n{desktop_path}'
                     except Exception as ce:
-                        msg += f'\n\n(Không thể copy ra Desktop: {ce})'
+                        msg += f'\n\nKhông thể lưu ra Desktop: {ce}'
 
             self.result_file = path
-            self.file_label.setText(f'📂 File: {path}')
-            self.btn_open.setVisible(True)
-            QMessageBox.information(self, 'Thành công', msg)
+            self.file_label.setText(path)
+            self.file_bar.setVisible(True)
+            QMessageBox.information(self, 'Xuất Excel thành công', msg)
         except Exception as e:
             QMessageBox.critical(self, 'Lỗi xuất Excel', str(e))
 
     def on_error(self, msg):
         self.btn_fetch.setEnabled(True)
-        self.btn_fetch.setText('🔄 Tải dữ liệu')
-        QMessageBox.critical(self, 'Lỗi', msg)
+        self.btn_fetch.setText(' Tải dữ liệu chấm công')
+        QMessageBox.critical(self, 'Không thể tải dữ liệu', msg)
 
     def on_logout(self):
-        # Ẩn các khu vực hiển thị dữ liệu
-        self.user_bar.setVisible(False)
-        self.stats_frame.setVisible(False)
-        self.edit_hint.setVisible(False)
-        self.tabs.setVisible(False)
-        self.export_group.setVisible(False)
         self.file_label.setText('')
-        self.btn_open.setVisible(False)
-
-        # Xóa dữ liệu và tabs cũ
+        self.file_bar.setVisible(False)
         self.tabs.clear()
         for cb in self.month_checkboxes:
             self.month_checks_layout.removeWidget(cb)
@@ -999,11 +1400,9 @@ class MainWindow(QMainWindow):
         self.raw_periods = {}
         self.display_periods = {}
 
-        # Hiện lại form đăng nhập để nhập tài khoản khác
-        self.form_group.setVisible(True)
+        self.stack.setCurrentIndex(0)
         self.pw_input.clear()
-        self.email_input.setFocus()
-        self.email_input.selectAll()
+        self.pw_input.setFocus()
 
     def open_file(self):
         if self.result_file and os.path.exists(self.result_file):
@@ -1012,6 +1411,7 @@ class MainWindow(QMainWindow):
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
+    app.setStyle(CrispControlStyle(app.style()))
     app.setStyleSheet(STYLE)
     win = MainWindow()
     win.show()

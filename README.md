@@ -104,6 +104,12 @@ GitHub Actions sẽ tự động build trên cả 3 môi trường **Ubuntu**, *
 
 ## 📝 Lịch sử thay đổi (Changelog)
 
+### v1.2.0 (2026-12-15)
+- **[IMPROVE]** Thiết kế lại toàn diện giao diện Desktop PyQt5 theo chuẩn Unslop (Ledger Paper + Navy Ink): loại bỏ toàn bộ emoji trang trí, thay bằng bộ icon vector SVG sắc nét (`QSvgRenderer`) và `CrispControlStyle` vẽ dấu tick checkbox vector.
+- **[IMPROVE]** Tách riêng màn hình đăng nhập (card căn giữa gọn gàng, không còn khoảng trống thừa) và màn hình làm việc (top bar 1 dòng kèm chấm xanh trạng thái kết nối `vuahethong.net`).
+- **[IMPROVE]** Chuyển 3 thẻ thống kê sang thẻ trắng viền mảnh hairline, số liệu monospace thẳng hàng; gom nhóm rõ ràng phần chọn kỳ công và tùy chọn xử lý.
+- **[FIX]** Xử lý dứt điểm lỗi cắt chữ tên tab (`T07/2026` … `T11/2026`), ẩn cột số thứ tự dọc bị trùng với cột `STT`, và căn lại độ rộng từng cột bảng chấm công (cột `Check In` / `Check Out` dùng font monospace).
+
 ### v1.1.0 (2026-12-15)
 - **[NEW]** Tùy chọn **`Chuẩn hóa 8h (chỉnh ngày lố/thiếu giờ)`**: tự động đưa check-in bất thường (`< 07:00` hoặc `>= 09:00`) về `08:00 – 17:00`, và tự kéo check-out bị lố (`>= 18:00`) hoặc thiếu giờ (`< 8h45`) về đủ 8h công (+1h nghỉ trưa).
 - **[NEW]** Tùy chọn **`Bù đủ 26 công/tháng`**: tự động bù thêm 1 ngày công (`08:00 – 17:00`) cho các tháng đủ tháng có 5 Chủ Nhật (chỉ được 25 ngày T2–T7 như Tháng 11/2026).
