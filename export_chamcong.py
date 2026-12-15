@@ -13,7 +13,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 URL = 'https://vuahethong.net'
 DEFAULT_LOGIN = ''
 DEFAULT_PASSWORD = ''
-OUTPUT_DIR = '/media/tanma/DATA/save/chamcong/2026'
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), str(date.today().year))
 TZ_VN = pytz.timezone('Asia/Ho_Chi_Minh')
 # ============================================
 
@@ -144,14 +144,29 @@ def clean_data(by_date):
                 })
     return processed_records
 
-# Ngày lễ Việt Nam có lương (dương lịch cố định)
+# Ngày lễ Việt Nam có lương (dương lịch cố định hàng năm)
 VN_HOLIDAYS = {
     (1, 1): 'Tết Dương lịch',
-    (4, 30): 'Ngày Giải phóng',
+    (4, 30): 'Ngày Giải phóng miền Nam',
     (5, 1): 'Quốc tế Lao động',
     (9, 2): 'Quốc khánh',
-    (9, 3): 'Nghỉ bù Quốc khánh',
+    (11, 24): 'Ngày Văn hóa Việt Nam',
 }
+
+# Ngày lễ theo từng năm (Tết Âm lịch, Giỗ Tổ Hùng Vương, ngày nghỉ liền kề/bù)
+VN_HOLIDAYS_BY_YEAR = {
+    # Năm 2026 (Bính Ngọ)
+    (2026, 2, 16): 'Tết Nguyên đán (29 Tết)',
+    (2026, 2, 17): 'Tết Nguyên đán (Mùng 1)',
+    (2026, 2, 18): 'Tết Nguyên đán (Mùng 2)',
+    (2026, 2, 19): 'Tết Nguyên đán (Mùng 3)',
+    (2026, 2, 20): 'Tết Nguyên đán (Mùng 4)',
+    (2026, 4, 27): 'Nghỉ bù Giỗ Tổ Hùng Vương (10/3 ÂL)',
+    (2026, 9, 1): 'Nghỉ lễ Quốc khánh',
+}
+
+def get_vn_holiday(d):
+    return VN_HOLIDAYS_BY_YEAR.get((d.year, d.month, d.day)) or VN_HOLIDAYS.get((d.month, d.day))
 
 def fill_missing_workdays(records, start_date, end_date):
     """Điền đầy đủ tất cả ngày làm việc T2-T7, bao gồm ngày lễ có lương"""
@@ -165,7 +180,7 @@ def fill_missing_workdays(records, start_date, end_date):
     while cur <= actual_end:
         ds = cur.strftime('%Y-%m-%d')
         if cur.weekday() != 6 and ds not in existing_days:
-            holiday = VN_HOLIDAYS.get((cur.month, cur.day))
+            holiday = get_vn_holiday(cur)
             if holiday:
                 note = f'Nghỉ lễ: {holiday} (có lương)'
             else:
@@ -296,6 +311,7 @@ def export_to_excel(periods, email, start_date):
 
         create_sheet(wb, title, p_records, desc, email)
 
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     out_path = os.path.join(OUTPUT_DIR, f'bang_cong_chuan_{timestamp}.xlsx')
     wb.save(out_path)

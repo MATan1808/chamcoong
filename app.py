@@ -24,7 +24,17 @@ class FlowLayout(QVBoxLayout):
     pass
 
 URL = 'https://vuahethong.net'
-OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '2026')
+
+def get_base_dir():
+    """Trả về thư mục gốc của ứng dụng (kể cả khi chạy từ file .exe PyInstaller)"""
+    if getattr(sys, 'frozen', False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        if os.path.basename(exe_dir).lower() == 'dist':
+            return os.path.dirname(exe_dir)
+        return exe_dir
+    return os.path.dirname(os.path.abspath(__file__))
+
+OUTPUT_DIR = os.path.join(get_base_dir(), str(date.today().year))
 TZ_VN = pytz.timezone('Asia/Ho_Chi_Minh')
 
 # ─── Core Logic ───────────────────────────────────────────────────────────────
@@ -109,14 +119,29 @@ def clean_data(by_date):
                             'worked_hours': r['worked_hours'], 'note': ''})
     return out
 
-# Ngày lễ Việt Nam có lương (dương lịch cố định)
+# Ngày lễ Việt Nam có lương (dương lịch cố định hàng năm)
 VN_HOLIDAYS = {
     (1, 1): 'Tết Dương lịch',
-    (4, 30): 'Ngày Giải phóng',
+    (4, 30): 'Ngày Giải phóng miền Nam',
     (5, 1): 'Quốc tế Lao động',
     (9, 2): 'Quốc khánh',
-    (9, 3): 'Nghỉ bù Quốc khánh',
+    (11, 24): 'Ngày Văn hóa Việt Nam',
 }
+
+# Ngày lễ theo từng năm (Tết Âm lịch, Giỗ Tổ Hùng Vương, ngày nghỉ liền kề/bù)
+VN_HOLIDAYS_BY_YEAR = {
+    # Năm 2026 (Bính Ngọ)
+    (2026, 2, 16): 'Tết Nguyên đán (29 Tết)',
+    (2026, 2, 17): 'Tết Nguyên đán (Mùng 1)',
+    (2026, 2, 18): 'Tết Nguyên đán (Mùng 2)',
+    (2026, 2, 19): 'Tết Nguyên đán (Mùng 3)',
+    (2026, 2, 20): 'Tết Nguyên đán (Mùng 4)',
+    (2026, 4, 27): 'Nghỉ bù Giỗ Tổ Hùng Vương (10/3 ÂL)',
+    (2026, 9, 1): 'Nghỉ lễ Quốc khánh',
+}
+
+def get_vn_holiday(d):
+    return VN_HOLIDAYS_BY_YEAR.get((d.year, d.month, d.day)) or VN_HOLIDAYS.get((d.month, d.day))
 
 def fill_missing_workdays(records, start_date, end_date):
     """Điền đầy đủ tất cả ngày làm việc T2-T7, bao gồm ngày lễ có lương"""
@@ -130,7 +155,7 @@ def fill_missing_workdays(records, start_date, end_date):
     while cur <= actual_end:
         ds = cur.strftime('%Y-%m-%d')
         if cur.weekday() != 6 and ds not in existing_days:
-            holiday = VN_HOLIDAYS.get((cur.month, cur.day))
+            holiday = get_vn_holiday(cur)
             if holiday:
                 note = f'Nghỉ lễ: {holiday} (có lương)'
             else:
@@ -330,7 +355,6 @@ QTabBar::tab { padding: 6px 12px; border: 1px solid #cdd5e0; border-bottom: none
                font-size: 12px; }
 QTabBar::tab:selected { background: #1F4E79; color: white; }
 QTabBar::tab:!selected { background: #e8eef5; }
-QTabBar { qproperty-elideMode: ElideRight; }
 QTableWidget { gridline-color: #e0e8f0; font-size: 12px; }
 QHeaderView::section { background: #1F4E79; color: white; font-weight: bold;
                        padding: 5px; border: none; font-size: 11px; }
@@ -430,9 +454,9 @@ class MainWindow(QMainWindow):
         self.export_layout = QVBoxLayout()
         self.export_layout.setSpacing(8)
 
-        # Hàng chọn tháng
-        self.month_checks_layout = QHBoxLayout()
-        self.month_checks_layout.setSpacing(10)
+        # Hàng chọn tháng (dùng QGridLayout 3 cột cho gọn khi có nhiều tháng)
+        self.month_checks_layout = QGridLayout()
+        self.month_checks_layout.setSpacing(8)
         self.export_layout.addLayout(self.month_checks_layout)
 
         # Hàng option + nút
@@ -490,6 +514,7 @@ class MainWindow(QMainWindow):
 
         # Tabs
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
         self.tabs.setVisible(False)
         self.tabs.setMinimumHeight(200)
         layout.addWidget(self.tabs, 1)
@@ -559,16 +584,16 @@ class MainWindow(QMainWindow):
 
         all_days = 0; all_hours = 0
 
-        for pk in sorted(result['periods'].keys()):
+        for idx, pk in enumerate(sorted(result['periods'].keys())):
             p = result['periods'][pk]
             all_days += p['total_days']
             all_hours += p['total_hours']
 
-            # Thêm checkbox cho tháng này
+            # Thêm checkbox cho tháng này (3 cột mỗi hàng)
             cb = QCheckBox(f"{p['label']} ({p['total_days']}d)")
             cb.setChecked(True)
             cb.pk = pk
-            self.month_checks_layout.addWidget(cb)
+            self.month_checks_layout.addWidget(cb, idx // 3, idx % 3)
             self.month_checkboxes.append(cb)
 
             table = QTableWidget()

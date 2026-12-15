@@ -11,9 +11,9 @@
   - Tự động chuẩn hóa **8 giờ chuẩn** cho các ngày quên check-out hoặc lỗi micro-check.
   - Sắp xếp các ca trong ngày theo trình tự thời gian check-in.
   - Tự động nhận diện và tính công cho ngày hiện tại (trạng thái "Đang làm việc").
-- 📅 **Đầy đủ ngày công & Nghỉ lễ**:
+- 📅 **Đầy đủ ngày công & Nghỉ lễ (Cập nhật 2026)**:
   - Tự động điền đủ toàn bộ ngày làm việc T2 – T7 (loại trừ Chủ Nhật).
-  - Tự động nhận diện các ngày nghỉ lễ theo quy định Nhà nước (30/4, 1/5, 2/9...) và ghi chú "nghỉ lễ có lương".
+  - Tự động nhận diện đầy đủ các ngày nghỉ lễ có lương theo quy định Nhà nước năm 2026: Tết Dương lịch (01/01), Tết Nguyên đán Bính Ngọ (16–20/02/2026), Nghỉ bù Giỗ Tổ Hùng Vương (27/04/2026), 30/4 & 01/5, Quốc khánh (01/09 & 02/09/2026), và **Ngày Văn hóa Việt Nam (24/11)**.
 - 📊 **Phân nhóm theo tháng dương lịch**:
   - Chia kỳ công chuẩn theo từng tháng dương lịch (Tháng 7, Tháng 8, Tháng 9...).
   - Checkbox cho phép chọn xuất riêng từng tháng hoặc gộp nhiều tháng vào 1 file Excel.
@@ -99,6 +99,16 @@ git tag -a v1.0.0 -m "Release v1.0.0"
 git push origin v1.0.0
 ```
 GitHub Actions sẽ tự động build trên cả 3 môi trường **Ubuntu**, **Windows**, **macOS** và tạo bản GitHub Release chính thức đính kèm đầy đủ file tải.
+
+---
+
+## 📝 Lịch sử thay đổi (Changelog)
+
+### v1.0.1 (2026-12-15)
+- **[NEW]** Cập nhật đầy đủ lịch nghỉ lễ có lương năm 2026: bổ sung **Ngày Văn hóa Việt Nam (24/11)**, Tết Nguyên đán Bính Ngọ (16–20/02/2026), Nghỉ bù Giỗ Tổ Hùng Vương (27/04/2026), Quốc khánh (01/09 & 02/09/2026).
+- **[FIX]** Sửa đường dẫn xuất file Excel khi chạy từ bản đóng gói `.exe` PyInstaller (`--onefile`): lưu trực tiếp vào thư mục `<app_root>/<year>/` thay vì thư mục tạm `Temp\_MEI...`.
+- **[FIX]** Sửa đường dẫn `OUTPUT_DIR` cứng của Linux trong `export_chamcong.py` sang đường dẫn động theo thư mục ứng dụng.
+- **[IMPROVE]** Cải thiện giao diện chọn tháng (lưới 3 cột) và bật cuộn tab khi có nhiều tháng.
 
 ---
 
