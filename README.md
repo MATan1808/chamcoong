@@ -104,6 +104,13 @@ GitHub Actions sẽ tự động build trên cả 3 môi trường **Ubuntu**, *
 
 ## 📝 Lịch sử thay đổi (Changelog)
 
+### v1.1.0 (2026-12-15)
+- **[NEW]** Tùy chọn **`Chuẩn hóa 8h (chỉnh ngày lố/thiếu giờ)`**: tự động đưa check-in bất thường (`< 07:00` hoặc `>= 09:00`) về `08:00 – 17:00`, và tự kéo check-out bị lố (`>= 18:00`) hoặc thiếu giờ (`< 8h45`) về đủ 8h công (+1h nghỉ trưa).
+- **[NEW]** Tùy chọn **`Bù đủ 26 công/tháng`**: tự động bù thêm 1 ngày công (`08:00 – 17:00`) cho các tháng đủ tháng có 5 Chủ Nhật (chỉ được 25 ngày T2–T7 như Tháng 11/2026).
+- **[NEW]** Tùy chọn **`Hiển thị cột Ghi chú`**: bỏ tick để xuất file Excel 4 cột sạch đẹp (`STT | Ngày | Check In | Check Out`), tiêu đề căn giữa chuẩn `A1:D1`, nền xen kẽ trắng/xanh đồng nhất; khi bật tự mở rộng cột Ghi chú (`width = 44`) không bị cắt chữ.
+- **[NEW]** Cho phép **bấm đúp sửa trực tiếp** `Check In`, `Check Out`, `Ghi chú` ngay trên bảng xem trước trong ứng dụng trước khi xuất Excel.
+- **[NEW]** Tùy chọn **`Lưu thêm ra Desktop`** khi xuất Excel và tự động nhớ Email / Ngày bắt đầu (không lưu mật khẩu) qua `.chamcong_config.json`.
+
 ### v1.0.1 (2026-12-15)
 - **[NEW]** Cập nhật đầy đủ lịch nghỉ lễ có lương năm 2026: bổ sung **Ngày Văn hóa Việt Nam (24/11)**, Tết Nguyên đán Bính Ngọ (16–20/02/2026), Nghỉ bù Giỗ Tổ Hùng Vương (27/04/2026), Quốc khánh (01/09 & 02/09/2026).
 - **[FIX]** Sửa đường dẫn xuất file Excel khi chạy từ bản đóng gói `.exe` PyInstaller (`--onefile`): lưu trực tiếp vào thư mục `<app_root>/<year>/` thay vì thư mục tạm `Temp\_MEI...`.

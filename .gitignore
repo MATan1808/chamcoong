@@ -34,3 +34,4 @@ Thumbs.db
 # Private & config
 .env
 .env.*
+.chamcong_config.json

@@ -3,8 +3,8 @@
 360 ORG — Chấm Công Desktop App (PyQt5)
 Chạy: python3 app.py
 """
-import sys, json, os, platform
-from datetime import datetime, date
+import sys, json, os, platform, shutil
+from datetime import datetime, date, timedelta
 from collections import defaultdict
 import pytz, requests, openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
@@ -35,7 +35,34 @@ def get_base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 OUTPUT_DIR = os.path.join(get_base_dir(), str(date.today().year))
+CONFIG_FILE = os.path.join(get_base_dir(), '.chamcong_config.json')
 TZ_VN = pytz.timezone('Asia/Ho_Chi_Minh')
+
+
+def load_config():
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return {}
+
+
+def save_config(email, start_date_str):
+    try:
+        with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
+            json.dump({'email': email, 'start_date': start_date_str}, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def get_desktop_dir():
+    home = os.path.expanduser('~')
+    desktop = os.path.join(home, 'Desktop')
+    if os.path.isdir(desktop):
+        return desktop
+    return None
 
 # ─── Core Logic ───────────────────────────────────────────────────────────────
 def to_local(dt_str):
@@ -179,30 +206,130 @@ def split_periods(records):
         periods[k].append(r)
     return periods
 
-def build_excel(periods, email, start_date, show_hours=False, filename=None):
+
+def clone_periods(periods):
+    """Tạo bản sao độc lập của periods để áp dụng tùy chọn không phá dữ liệu gốc"""
+    cloned = {}
+    for pk, recs in periods.items():
+        cloned[pk] = [dict(r) for r in recs]
+    return cloned
+
+
+def apply_normalize_8h(periods):
+    """Chuẩn hóa các ngày bị lố giờ (quên check-out), check-in bất thường hoặc thiếu giờ về 8h công (+1h nghỉ trưa)"""
+    out_periods = {}
+    for pk, recs in periods.items():
+        by_day = defaultdict(list)
+        for r in recs:
+            by_day[r['day']].append(dict(r))
+
+        new_recs = []
+        for day in sorted(by_day.keys()):
+            day_recs = by_day[day]
+            # Giữ nguyên ngày đang làm việc hôm nay
+            if len(day_recs) == 1 and day_recs[0].get('check_out') is None:
+                new_recs.extend(day_recs)
+                continue
+
+            if len(day_recs) == 1:
+                r = day_recs[0]
+                ci = r['check_in']
+                co = r['check_out']
+                span_sec = (co - ci).total_seconds()
+                if ci.hour < 7 or ci.hour >= 9:
+                    # Check-in bất thường (quá sớm < 7h hoặc quá muộn >= 9h) -> 08:00 - 17:00
+                    r['check_in'] = TZ_VN.localize(datetime.strptime(f'{day} 08:00:00', '%Y-%m-%d %H:%M:%S'))
+                    r['check_out'] = TZ_VN.localize(datetime.strptime(f'{day} 17:00:00', '%Y-%m-%d %H:%M:%S'))
+                    r['worked_hours'] = 8.0
+                elif co.hour >= 18 or span_sec < 8.75 * 3600:
+                    # Quên check-out (sau 18h) hoặc thiếu giờ (< 8h45 gồm nghỉ trưa) -> kéo về đủ 8h công
+                    if ci.hour < 8:
+                        new_min = (ci.minute % 15) + 5
+                        r['check_out'] = ci.replace(hour=17, minute=new_min, second=co.second)
+                    else:
+                        r['check_out'] = ci + timedelta(hours=9)
+                    r['worked_hours'] = 8.0
+                new_recs.append(r)
+            else:
+                total_wh = sum(r.get('worked_hours', 0) for r in day_recs)
+                if total_wh > 10.5 or total_wh < 7.5:
+                    ci = TZ_VN.localize(datetime.strptime(f'{day} 08:00:00', '%Y-%m-%d %H:%M:%S'))
+                    co = TZ_VN.localize(datetime.strptime(f'{day} 17:00:00', '%Y-%m-%d %H:%M:%S'))
+                    new_recs.append({
+                        'day': day, 'check_in': ci, 'check_out': co,
+                        'worked_hours': 8.0, 'note': day_recs[0].get('note', '')
+                    })
+                else:
+                    new_recs.extend(day_recs)
+
+        out_periods[pk] = new_recs
+    return out_periods
+
+
+def apply_fill_26_days(periods, start_date):
+    """Tự động bù đủ 26 ngày công cho các tháng đủ tháng có 5 Chủ Nhật (chỉ được 25 ngày T2-T7)"""
+    import calendar
+    today = date.today()
+    out_periods = clone_periods(periods)
+
+    for pk, recs in out_periods.items():
+        y, m = int(pk[:4]), int(pk[5:7])
+        last_day = calendar.monthrange(y, m)[1]
+        month_end = date(y, m, last_day)
+
+        # Chỉ bù cho tháng đã đủ trọn tháng (không bù tháng bắt đầu lẻ hoặc tháng đang chạy chưa hết)
+        if y == start_date.year and m == start_date.month and start_date.day > 1:
+            continue
+        if today < month_end:
+            continue
+
+        existing_days = set(r['day'] for r in recs)
+        if len(existing_days) >= 26:
+            continue
+
+        for d_num in range(1, last_day + 1):
+            if len(existing_days) >= 26:
+                break
+            cur = date(y, m, d_num)
+            ds = cur.strftime('%Y-%m-%d')
+            if ds not in existing_days:
+                ci = TZ_VN.localize(datetime.strptime(f'{ds} 08:00:00', '%Y-%m-%d %H:%M:%S'))
+                co = TZ_VN.localize(datetime.strptime(f'{ds} 17:00:00', '%Y-%m-%d %H:%M:%S'))
+                recs.append({
+                    'day': ds, 'check_in': ci, 'check_out': co,
+                    'worked_hours': 8.0, 'note': 'Tự động chuẩn hóa 8h'
+                })
+                existing_days.add(ds)
+
+        recs.sort(key=lambda x: x['day'])
+    return out_periods
+
+
+def build_excel(periods, email, start_date, show_hours=False, show_notes=False, filename=None):
     import calendar
     def thin_border():
-        s = Side(style='thin', color='AAAAAA')
+        s = Side(style='thin', color='B8C4D4')
         return Border(left=s, right=s, top=s, bottom=s)
 
     wb = openpyxl.Workbook(); wb.remove(wb.active)
     header_fill = PatternFill('solid', fgColor='1F4E79')
     alt_fill = PatternFill('solid', fgColor='DEEAF1')
     note_fill = PatternFill('solid', fgColor='FFF8E1')
+    total_fill = PatternFill('solid', fgColor='E9EDF4')
     center = Alignment(horizontal='center', vertical='center')
 
+    hdr = ['STT', 'Ngày', 'Check In', 'Check Out']
+    col_widths = [8, 16, 16, 16]
     if show_hours:
-        hdr = ['STT', 'Ngày', 'Check In', 'Check Out', 'Giờ làm (h)', 'Ghi chú']
-        col_letters = 'ABCDEF'
-        col_widths = [6, 14, 13, 13, 12, 26]
-        ncols = 6
-    else:
-        hdr = ['STT', 'Ngày', 'Check In', 'Check Out', 'Ghi chú']
-        col_letters = 'ABCDE'
-        col_widths = [6, 14, 13, 13, 26]
-        ncols = 5
+        hdr.append('Giờ làm (h)')
+        col_widths.append(14)
+    if show_notes:
+        hdr.append('Ghi chú')
+        col_widths.append(44)
 
-    merge_end = chr(ord('A') + ncols - 1)
+    ncols = len(hdr)
+    col_letters = [chr(ord('A') + i) for i in range(ncols)]
+    merge_end = col_letters[-1]
 
     for pk in sorted(periods.keys()):
         recs = periods[pk]
@@ -218,16 +345,27 @@ def build_excel(periods, email, start_date, show_hours=False, filename=None):
         ws = wb.create_sheet(f'Thang {m:02d}.{y}')
         ws.merge_cells(f'A1:{merge_end}1')
         ws['A1'] = f'BẢNG CHẤM CÔNG — {email}'
-        ws['A1'].font = Font(bold=True, size=13, color='1F4E79'); ws['A1'].alignment = center
+        ws['A1'].font = Font(name='Calibri', bold=True, size=13, color='1F4E79')
+        ws['A1'].alignment = center
+        ws.row_dimensions[1].height = 26
+
         ws.merge_cells(f'A2:{merge_end}2')
         ws['A2'] = f'Tháng {m:02d}/{y} ({first_day:02d}/{m:02d}/{y} → {last_day:02d}/{m:02d}/{y})'
-        ws['A2'].font = Font(italic=True, size=10, color='444444'); ws['A2'].alignment = center
+        ws['A2'].font = Font(name='Calibri', italic=True, size=10, color='444444')
+        ws['A2'].alignment = center
+        ws.row_dimensions[2].height = 19
+
         ws.append([])
+        ws.row_dimensions[3].height = 8
+
         ws.append(hdr)
+        ws.row_dimensions[4].height = 24
         for c, h in enumerate(hdr, 1):
-            cell = ws.cell(ws.max_row, c)
-            cell.font = Font(bold=True, color='FFFFFF'); cell.fill = header_fill
-            cell.alignment = center; cell.border = thin_border()
+            cell = ws.cell(4, c)
+            cell.font = Font(name='Calibri', bold=True, size=11, color='FFFFFF')
+            cell.fill = header_fill
+            cell.alignment = center
+            cell.border = thin_border()
         for w, v in zip(col_letters, col_widths):
             ws.column_dimensions[w].width = v
 
@@ -237,36 +375,48 @@ def build_excel(periods, email, start_date, show_hours=False, filename=None):
         for day in sorted(by_d.keys()):
             for i, r in enumerate(by_d[day]):
                 wh = r['worked_hours']; total += wh
+                row = [
+                    stt if i == 0 else '',
+                    r['check_in'].strftime('%d/%m/%Y') if i == 0 else '',
+                    r['check_in'].strftime('%H:%M:%S'),
+                    r['check_out'].strftime('%H:%M:%S') if r['check_out'] else '—',
+                ]
                 if show_hours:
-                    row = [stt if i == 0 else '',
-                           r['check_in'].strftime('%d/%m/%Y') if i == 0 else '',
-                           r['check_in'].strftime('%H:%M:%S'),
-                           r['check_out'].strftime('%H:%M:%S') if r['check_out'] else '—',
-                           round(wh, 2), r['note']]
-                else:
-                    row = [stt if i == 0 else '',
-                           r['check_in'].strftime('%d/%m/%Y') if i == 0 else '',
-                           r['check_in'].strftime('%H:%M:%S'),
-                           r['check_out'].strftime('%H:%M:%S') if r['check_out'] else '—',
-                           r['note']]
+                    row.append(round(wh, 2))
+                if show_notes:
+                    row.append(r.get('note', ''))
                 ws.append(row)
+                ws.row_dimensions[ws.max_row].height = 20
                 for c in range(1, ncols + 1):
                     cell = ws.cell(ws.max_row, c)
-                    cell.border = thin_border(); cell.alignment = center
-                    if r.get('note'):
+                    cell.font = Font(name='Calibri', size=11, color='1A1A1A')
+                    cell.border = thin_border()
+                    cell.alignment = center
+                    if show_notes and r.get('note'):
                         cell.fill = note_fill
                     elif stt % 2 == 0:
                         cell.fill = alt_fill
             stt += 1
+
         ws.append([])
+        ws.row_dimensions[ws.max_row].height = 8
+
+        sum_row = ws.max_row + 1
+        ws.row_dimensions[sum_row].height = 24
         if show_hours:
-            ws.append(['', f'Tổng: {len(by_d)} ngày', '', '', round(total, 2), ''])
+            summary_vals = ['', f'Tổng cộng: {len(by_d)} ngày công', '', '', round(total, 2)]
+            if show_notes:
+                summary_vals.append('')
+            ws.append(summary_vals)
         else:
-            ws.append(['', f'Tổng: {len(by_d)} ngày', '', '', ''])
+            ws.merge_cells(f'A{sum_row}:{merge_end}{sum_row}')
+            ws.cell(sum_row, 1, f'Tổng cộng: {len(by_d)} ngày công')
         for c in range(1, ncols + 1):
-            cell = ws.cell(ws.max_row, c)
-            cell.font = Font(bold=True, color='1F4E79')
-            cell.border = thin_border(); cell.alignment = center
+            cell = ws.cell(sum_row, c)
+            cell.font = Font(name='Calibri', bold=True, size=11, color='1F4E79')
+            cell.fill = total_fill
+            cell.border = thin_border()
+            cell.alignment = center
 
     # Tên file theo tháng xuất
     if filename:
@@ -449,8 +599,20 @@ class MainWindow(QMainWindow):
         self.form_group = form_group
         layout.addWidget(form_group)
 
+        # Tự điền lại Email & Ngày bắt đầu từ lần đăng nhập trước (không lưu mật khẩu)
+        cfg = load_config()
+        if cfg.get('email'):
+            self.email_input.setText(cfg['email'])
+            self.pw_input.setFocus()
+        if cfg.get('start_date'):
+            try:
+                y, m, d = [int(x) for x in cfg['start_date'].split('-')]
+                self.date_input.setDate(QDate(y, m, d))
+            except Exception:
+                pass
+
         # Khu vực chọn tháng xuất Excel
-        self.export_group = QGroupBox('Xuất Excel')
+        self.export_group = QGroupBox('Tùy chọn & Xuất Excel')
         self.export_layout = QVBoxLayout()
         self.export_layout.setSpacing(8)
 
@@ -459,11 +621,34 @@ class MainWindow(QMainWindow):
         self.month_checks_layout.setSpacing(8)
         self.export_layout.addLayout(self.month_checks_layout)
 
-        # Hàng option + nút
-        export_btn_row = QHBoxLayout()
+        # Hàng tùy chọn chuẩn hóa & định dạng (lưới 2 hàng x 3 cột gọn gàng)
+        options_grid = QGridLayout()
+        options_grid.setSpacing(6)
+        self.chk_normalize_8h = QCheckBox('Chuẩn hóa 8h (chỉnh ngày lố/thiếu giờ)')
+        self.chk_normalize_8h.setChecked(True)
+        self.chk_normalize_8h.stateChanged.connect(self.on_options_changed)
+        options_grid.addWidget(self.chk_normalize_8h, 0, 0)
+
+        self.chk_fill_26 = QCheckBox('Bù đủ 26 công/tháng')
+        self.chk_fill_26.setChecked(True)
+        self.chk_fill_26.stateChanged.connect(self.on_options_changed)
+        options_grid.addWidget(self.chk_fill_26, 0, 1)
+
+        self.chk_copy_desktop = QCheckBox('Lưu thêm ra Desktop')
+        self.chk_copy_desktop.setChecked(True)
+        options_grid.addWidget(self.chk_copy_desktop, 0, 2)
+
+        self.chk_show_notes = QCheckBox('Hiển thị cột Ghi chú')
+        self.chk_show_notes.setChecked(False)
+        options_grid.addWidget(self.chk_show_notes, 1, 0)
+
         self.chk_show_hours = QCheckBox('Hiển thị giờ làm')
         self.chk_show_hours.setChecked(False)
-        export_btn_row.addWidget(self.chk_show_hours)
+        options_grid.addWidget(self.chk_show_hours, 1, 1)
+        self.export_layout.addLayout(options_grid)
+
+        # Hàng nút hành động
+        export_btn_row = QHBoxLayout()
         export_btn_row.addStretch()
         self.btn_select_all = QPushButton('Chọn tất cả')
         self.btn_select_all.clicked.connect(self.select_all_months)
@@ -512,6 +697,13 @@ class MainWindow(QMainWindow):
         self.stats_frame.setVisible(False)
         layout.addWidget(self.stats_frame)
 
+        # Mẹo chỉnh sửa trực tiếp
+        self.edit_hint = QLabel('💡 Mẹo: Bấm đúp vào ô Check In, Check Out hoặc Ghi chú trong bảng để sửa nhanh trước khi xuất Excel.')
+        self.edit_hint.setStyleSheet('font-size: 11px; color: #5a6a85; padding: 2px 4px;')
+        self.edit_hint.setWordWrap(True)
+        self.edit_hint.setVisible(False)
+        layout.addWidget(self.edit_hint)
+
         # Tabs
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
@@ -521,7 +713,10 @@ class MainWindow(QMainWindow):
 
         self.result_file = None
         self.result_data = None
+        self.raw_periods = {}
+        self.display_periods = {}
         self.month_checkboxes = []
+        self._updating_table = False
 
     def _make_stat_widget(self, val, label):
         w = QFrame()
@@ -565,68 +760,173 @@ class MainWindow(QMainWindow):
         self.btn_fetch.setEnabled(True)
         self.btn_fetch.setText('🔄 Tải dữ liệu')
         self.result_data = result
-        self.raw_periods = self.worker.raw_periods  # Lưu raw data để xuất Excel
+        self.raw_periods = clone_periods(self.worker.raw_periods)
+
+        # Lưu email & ngày bắt đầu cho lần mở sau
+        email = self.email_input.text().strip()
+        qd = self.date_input.date()
+        save_config(email, f'{qd.year():04d}-{qd.month():02d}-{qd.day():02d}')
 
         # Ẩn form đăng nhập, hiện user bar
-        email = self.email_input.text().strip()
         self.user_label.setText(f'👤 {email}')
         self.user_bar.setVisible(True)
         self.form_group.setVisible(False)
 
-        # Clear old tabs
-        self.tabs.clear()
+        self.rebuild_display_periods(preserve_selection=False)
 
-        # Clear old month checkboxes
+        self.stats_frame.setVisible(True)
+        self.edit_hint.setVisible(True)
+        self.tabs.setVisible(True)
+        self.export_group.setVisible(True)
+
+    def on_options_changed(self):
+        if self.raw_periods:
+            self.rebuild_display_periods(preserve_selection=True)
+
+    def rebuild_display_periods(self, preserve_selection=True):
+        """Áp dụng tùy chọn chuẩn hóa 8h / bù 26 công và render lại bảng xem trước"""
+        prev_checked = {cb.pk: cb.isChecked() for cb in self.month_checkboxes} if preserve_selection else {}
+        prev_tab_idx = self.tabs.currentIndex() if preserve_selection and self.tabs.count() > 0 else -1
+
+        qd = self.date_input.date()
+        start_date = date(qd.year(), qd.month(), qd.day())
+
+        periods = clone_periods(self.raw_periods)
+        if self.chk_normalize_8h.isChecked():
+            periods = apply_normalize_8h(periods)
+        if self.chk_fill_26.isChecked():
+            periods = apply_fill_26_days(periods, start_date)
+        self.display_periods = periods
+
+        self.tabs.clear()
         for cb in self.month_checkboxes:
             self.month_checks_layout.removeWidget(cb)
             cb.deleteLater()
         self.month_checkboxes = []
 
-        all_days = 0; all_hours = 0
+        all_days = 0
+        all_hours = 0.0
+        self._updating_table = True
+        try:
+            for idx, pk in enumerate(sorted(self.display_periods.keys())):
+                recs = self.display_periods[pk]
+                y, m = int(pk[:4]), int(pk[5:7])
+                label = f'Tháng {m:02d}/{y}'
 
-        for idx, pk in enumerate(sorted(result['periods'].keys())):
-            p = result['periods'][pk]
-            all_days += p['total_days']
-            all_hours += p['total_hours']
+                by_d = defaultdict(list)
+                for r in recs:
+                    by_d[r['day']].append(r)
 
-            # Thêm checkbox cho tháng này (3 cột mỗi hàng)
-            cb = QCheckBox(f"{p['label']} ({p['total_days']}d)")
-            cb.setChecked(True)
-            cb.pk = pk
-            self.month_checks_layout.addWidget(cb, idx // 3, idx % 3)
-            self.month_checkboxes.append(cb)
+                total_days = len(by_d)
+                total_hours = round(sum(r['worked_hours'] for r in recs), 2)
+                all_days += total_days
+                all_hours += total_hours
 
-            table = QTableWidget()
-            table.setColumnCount(6)
-            table.setHorizontalHeaderLabels(['STT', 'Ngày', 'Check In', 'Check Out', 'Giờ làm', 'Ghi chú'])
-            table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-            table.setAlternatingRowColors(True)
-            table.setEditTriggers(QTableWidget.NoEditTriggers)
-            table.setSelectionBehavior(QTableWidget.SelectRows)
+                cb = QCheckBox(f"{label} ({total_days}d)")
+                cb.setChecked(prev_checked.get(pk, True))
+                cb.pk = pk
+                self.month_checks_layout.addWidget(cb, idx // 3, idx % 3)
+                self.month_checkboxes.append(cb)
 
-            rows = p['rows']
-            table.setRowCount(len(rows))
-            for i, r in enumerate(rows):
-                for j, val in enumerate([r['stt'], r['day'], r['ci'], r['co'], str(r['wh']), r['note']]):
-                    item = QTableWidgetItem(str(val))
-                    item.setTextAlignment(Qt.AlignCenter)
-                    if r['note']:
-                        item.setBackground(QColor('#FFF8E1'))
-                    table.setItem(i, j, item)
+                table = QTableWidget()
+                table.setColumnCount(6)
+                table.setHorizontalHeaderLabels(['STT', 'Ngày', 'Check In', 'Check Out', 'Giờ làm', 'Ghi chú'])
+                table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+                table.setAlternatingRowColors(True)
+                table.setEditTriggers(QTableWidget.DoubleClicked | QTableWidget.EditKeyPressed)
+                table.setSelectionBehavior(QTableWidget.SelectItems)
 
-            tab_label = f"{p['label']} ({p['total_days']}d / {p['total_hours']}h)"
-            self.tabs.addTab(table, tab_label)
+                flat_refs = []
+                row_items = []
+                stt = 1
+                for day in sorted(by_d.keys()):
+                    for i, r in enumerate(by_d[day]):
+                        flat_refs.append(r)
+                        row_items.append([
+                            str(stt) if i == 0 else '',
+                            r['check_in'].strftime('%d/%m/%Y') if i == 0 else '',
+                            r['check_in'].strftime('%H:%M:%S'),
+                            r['check_out'].strftime('%H:%M:%S') if r['check_out'] else '—',
+                            str(round(r['worked_hours'], 2)),
+                            r.get('note', ''),
+                        ])
+                    stt += 1
 
-        # Hiện tab cuối cùng (kỳ hiện tại)
-        self.tabs.setCurrentIndex(self.tabs.count() - 1)
+                table.setRowCount(len(row_items))
+                for i, vals in enumerate(row_items):
+                    note_text = vals[5]
+                    for j, val in enumerate(vals):
+                        item = QTableWidgetItem(str(val))
+                        item.setTextAlignment(Qt.AlignCenter)
+                        # Chỉ cho phép sửa trực tiếp Check In (2), Check Out (3), Ghi chú (5)
+                        if j not in (2, 3, 5):
+                            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                        if note_text:
+                            item.setBackground(QColor('#FFF8E1'))
+                        table.setItem(i, j, item)
+
+                table.pk = pk
+                table.flat_refs = flat_refs
+                table.itemChanged.connect(lambda item, t=table: self.on_table_item_changed(t, item))
+
+                tab_label = f"{label} ({total_days}d / {total_hours}h)"
+                self.tabs.addTab(table, tab_label)
+        finally:
+            self._updating_table = False
+
+        if 0 <= prev_tab_idx < self.tabs.count():
+            self.tabs.setCurrentIndex(prev_tab_idx)
+        elif self.tabs.count() > 0:
+            self.tabs.setCurrentIndex(self.tabs.count() - 1)
 
         self._update_stat(self.stat_days, all_days)
-        self._update_stat(self.stat_hours, f'{all_hours}h')
+        self._update_stat(self.stat_hours, f'{round(all_hours, 1)}h')
         self._update_stat(self.stat_cong, f'{all_hours / 8:.1f}')
 
-        self.stats_frame.setVisible(True)
-        self.tabs.setVisible(True)
-        self.export_group.setVisible(True)
+    def on_table_item_changed(self, table, item):
+        if self._updating_table:
+            return
+        row = item.row()
+        col = item.column()
+        if row < 0 or row >= len(table.flat_refs):
+            return
+        rec = table.flat_refs[row]
+        text = item.text().strip()
+
+        self._updating_table = True
+        try:
+            if col == 2:  # Check In
+                parsed = self._parse_time_for_day(rec['day'], text)
+                if parsed:
+                    rec['check_in'] = parsed
+                    item.setText(parsed.strftime('%H:%M:%S'))
+                else:
+                    item.setText(rec['check_in'].strftime('%H:%M:%S'))
+            elif col == 3:  # Check Out
+                if text in ('', '—', '-'):
+                    rec['check_out'] = None
+                    item.setText('—')
+                else:
+                    parsed = self._parse_time_for_day(rec['day'], text)
+                    if parsed:
+                        rec['check_out'] = parsed
+                        item.setText(parsed.strftime('%H:%M:%S'))
+                    else:
+                        item.setText(rec['check_out'].strftime('%H:%M:%S') if rec['check_out'] else '—')
+            elif col == 5:  # Ghi chú
+                rec['note'] = text
+        finally:
+            self._updating_table = False
+
+    def _parse_time_for_day(self, day_str, time_str):
+        for fmt in ('%H:%M:%S', '%H:%M'):
+            try:
+                t = datetime.strptime(time_str, fmt)
+                return TZ_VN.localize(datetime.strptime(
+                    f"{day_str} {t.hour:02d}:{t.minute:02d}:{t.second:02d}", '%Y-%m-%d %H:%M:%S'))
+            except ValueError:
+                continue
+        return None
 
     def select_all_months(self):
         all_checked = all(cb.isChecked() for cb in self.month_checkboxes)
@@ -635,7 +935,7 @@ class MainWindow(QMainWindow):
         self.btn_select_all.setText('Bỏ chọn tất cả' if not all_checked else 'Chọn tất cả')
 
     def on_export(self):
-        if not self.result_data:
+        if not self.display_periods:
             QMessageBox.warning(self, 'Lỗi', 'Chưa có dữ liệu. Vui lòng tải dữ liệu trước!')
             return
 
@@ -645,19 +945,30 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            # Lọc periods theo tháng đã chọn
             email = self.email_input.text().strip()
             qd = self.date_input.date()
             start_date = date(qd.year(), qd.month(), qd.day())
             show_hours = self.chk_show_hours.isChecked()
+            show_notes = self.chk_show_notes.isChecked()
 
-            filtered_periods = {pk: recs for pk, recs in self.raw_periods.items() if pk in selected}
-            path = build_excel(filtered_periods, email, start_date, show_hours)
+            filtered_periods = {pk: recs for pk, recs in self.display_periods.items() if pk in selected}
+            path = build_excel(filtered_periods, email, start_date, show_hours=show_hours, show_notes=show_notes)
+
+            msg = f'Đã xuất {len(selected)} tháng vào file:\n{path}'
+            if self.chk_copy_desktop.isChecked():
+                desktop = get_desktop_dir()
+                if desktop:
+                    desktop_path = os.path.join(desktop, os.path.basename(path))
+                    try:
+                        shutil.copy2(path, desktop_path)
+                        msg += f'\n\nĐã lưu thêm bản ra Desktop:\n{desktop_path}'
+                    except Exception as ce:
+                        msg += f'\n\n(Không thể copy ra Desktop: {ce})'
 
             self.result_file = path
             self.file_label.setText(f'📂 File: {path}')
             self.btn_open.setVisible(True)
-            QMessageBox.information(self, 'Thành công', f'Đã xuất {len(selected)} tháng vào file:\n{path}')
+            QMessageBox.information(self, 'Thành công', msg)
         except Exception as e:
             QMessageBox.critical(self, 'Lỗi xuất Excel', str(e))
 
@@ -670,6 +981,7 @@ class MainWindow(QMainWindow):
         # Ẩn các khu vực hiển thị dữ liệu
         self.user_bar.setVisible(False)
         self.stats_frame.setVisible(False)
+        self.edit_hint.setVisible(False)
         self.tabs.setVisible(False)
         self.export_group.setVisible(False)
         self.file_label.setText('')
@@ -685,6 +997,7 @@ class MainWindow(QMainWindow):
         self.result_file = None
         self.result_data = None
         self.raw_periods = {}
+        self.display_periods = {}
 
         # Hiện lại form đăng nhập để nhập tài khoản khác
         self.form_group.setVisible(True)
